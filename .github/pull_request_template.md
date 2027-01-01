@@ -9,3 +9,5 @@ Include a synthetic input and expected output when applicable.
 - [ ] Checked for credentials and identifying data
 
 Describe any packet format, calibration or scoring changes and their effect on existing clients.
+
+For History changes, include the results of the [sample walkthrough](https://github.com/Nishchhal007/ANVESHAK/blob/main/docs/history-demo.md) and `npm --prefix backend run test:integration`.

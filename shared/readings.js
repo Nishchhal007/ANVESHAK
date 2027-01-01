@@ -31,3 +31,10 @@ export function sensorReadings(p) {
     tempC: reading(p.mpu6050?.tempC, p.mpu?.temp, p.temperature, p.temp, p.esp32?.chipTemp),
   };
 }
+
+// Missing acceleration is not a measured zero-g event.
+export function accelerationMagnitude(x, y, z) {
+  if (![x, y, z].every(Number.isFinite)) return null;
+  const magnitude = Math.hypot(x, y, z);
+  return Number.isFinite(magnitude) ? Number(magnitude.toFixed(2)) : null;
+}

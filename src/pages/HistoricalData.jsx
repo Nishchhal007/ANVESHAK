@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Calendar,
   BarChart2,
@@ -20,15 +20,9 @@ import {
   AreaChart,
   Area,
 } from 'recharts';
-import { historyAlert } from '../utils/historyAlert';
+import { historyRange, historyStats, presetRange, selectRecords } from '../utils/historyRecords';
+import { useHistorySource } from './useHistorySource';
 import { Badge } from '../components/common/Badge';
-import {
-  initFirebase,
-  getStoredFirebaseConfig,
-  ref,
-  onValue,
-  off,
-} from '../services/firebase';
 import { useAuth } from '../context/AuthContext';
 import { createHistoryCsvUrl } from '../utils/historyCsv';
 import {
@@ -36,61 +30,21 @@ import {
   formatDateTime,
 } from '../utils/formatters';
 
-const normalizeHistoryItem = (item, id) => {
-  if (!item || typeof item !== 'object') return null;
-
-  const rawAdc = item.mq2?.rawAdc ?? item.gasAdc ?? item.adc ?? item.gas ?? null;
-  const ppm = item.mq2?.ppm ?? item.ppm ?? null;
-  const ax = item.mpu6050?.accel?.x ?? item.accelX ?? item.ax ?? null;
-  const ay = item.mpu6050?.accel?.y ?? item.accelY ?? item.ay ?? null;
-  const az = item.mpu6050?.accel?.z ?? item.accelZ ?? item.az ?? null;
-  const gx = item.mpu6050?.gyro?.x ?? item.gyroX ?? item.gx ?? null;
-  const gy = item.mpu6050?.gyro?.y ?? item.gyroY ?? item.gy ?? null;
-  const gz = item.mpu6050?.gyro?.z ?? item.gyroZ ?? item.gz ?? null;
-
-  let gForce = item.mpu6050?.gForce ?? item.gForce ?? null;
-  if (gForce === null && ax !== null && ay !== null && az !== null) {
-    gForce = Math.sqrt(ax * ax + ay * ay + az * az);
-  }
-
-  const rawTemp = item.mpu6050?.tempC ?? item.tempC ?? item.temp ?? null;
-  const tempC = rawTemp !== null && !isNaN(Number(rawTemp)) ? Number(rawTemp) : null;
-
-  return {
-    id: id || item.id || `hist_${Date.now()}_${Math.random()}`,
-    timestamp: item.timestamp || new Date().toISOString(),
-    mq2: {
-      rawAdc: rawAdc !== null && !isNaN(Number(rawAdc)) ? Number(rawAdc) : null,
-      ppm: ppm !== null && !isNaN(Number(ppm)) ? Number(ppm) : null,
-    },
-    mpu6050: {
-      accel: {
-        x: ax !== null && !isNaN(Number(ax)) ? Number(ax) : null,
-        y: ay !== null && !isNaN(Number(ay)) ? Number(ay) : null,
-        z: az !== null && !isNaN(Number(az)) ? Number(az) : null,
-      },
-      gyro: {
-        x: gx !== null && !isNaN(Number(gx)) ? Number(gx) : null,
-        y: gy !== null && !isNaN(Number(gy)) ? Number(gy) : null,
-        z: gz !== null && !isNaN(Number(gz)) ? Number(gz) : null,
-      },
-      gForce: gForce !== null && !isNaN(Number(gForce)) ? Number(Number(gForce).toFixed(2)) : 0,
-      tempC,
-    },
-    alert: historyAlert(item),
-  };
-};
-
 export const HistoricalData = () => {
-  const { firebaseUser, authReady } = useAuth();
+  const { firebaseUser } = useAuth();
+  const [choice, setChoice] = useState(null);
+  const source = choice ?? (firebaseUser ? 'firebase' : 'local');
+  const [refresh, setRefresh] = useState(0);
+  const [selectedDevice, setSelectedDevice] = useState('');
+  const [testData, setTestData] = useState(false);
+  const simulated = source === 'demo' || testData;
+  const { rows, loading, error } = useHistorySource(source, firebaseUser, refresh);
+  const devices = useMemo(() => [...new Set(rows.filter(r => r.simulated === simulated).map(r => r.device))], [rows, simulated]);
+  const device = selectedDevice || devices[0];
+
   // Date range presets
   const [preset, setPreset] = useState('24h'); // '1h' | '6h' | '24h' | '7d' | 'custom'
-  const [startDate, setStartDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 1);
-    return d.toISOString().slice(0, 16);
-  });
-  const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 16));
+  const [{ start: startDate, end: endDate }, setDates] = useState(() => presetRange('24h'));
 
   const [activeMetric, setActiveMetric] = useState('gas'); // 'gas' | 'accel' | 'gyro' | 'temp'
   const [searchQuery, setSearchQuery] = useState('');
@@ -100,128 +54,23 @@ export const HistoricalData = () => {
   // Handle Preset Change
   const handlePresetSelect = (p) => {
     setPreset(p);
-    const now = new Date();
-    let start = new Date();
-
-    if (p === '1h') {
-      start.setHours(now.getHours() - 1);
-    } else if (p === '6h') {
-      start.setHours(now.getHours() - 6);
-    } else if (p === '24h') {
-      start.setDate(now.getDate() - 1);
-    } else if (p === '7d') {
-      start.setDate(now.getDate() - 7);
-    }
-
-    if (p !== 'custom') {
-      setStartDate(start.toISOString().slice(0, 16));
-      setEndDate(now.toISOString().slice(0, 16));
-    }
+    setPage(1);
+    if (p !== 'custom') setDates(presetRange(p));
   };
 
-  const [firebaseLogs, setFirebaseLogs] = useState(null);
-  const [historyLoading, setHistoryLoading] = useState(true);
+  const range = useMemo(() => historyRange(startDate, endDate), [startDate, endDate]);
+  const logs = useMemo(() => selectRecords(rows, range, simulated, device), [rows, range, simulated, device]);
+  const stats = useMemo(() => historyStats(logs), [logs]);
+  const empty = !range ? 'Choose a valid date range with the start before the end.'
+    : loading ? 'Loading history…' : error || 'No matching records for this source, device and time range.';
 
-  useEffect(() => {
-    if (!authReady || !firebaseUser) {
-      setFirebaseLogs([]);
-      setHistoryLoading(false);
-      return;
-    }
-
-    const config = getStoredFirebaseConfig();
-    const fb = initFirebase(config);
-    if (!fb.success || !fb.db) {
-      setFirebaseLogs([]);
-      setHistoryLoading(false);
-      return;
-    }
-
-    setHistoryLoading(true);
-    const historyRef = ref(fb.db, 'devices/ANVESHAK-ESP32-01/history');
-
-    const unsubscribe = onValue(
-      historyRef,
-      (snapshot) => {
-        setHistoryLoading(false);
-        const data = snapshot.val();
-        if (data && typeof data === 'object') {
-          const list = Object.keys(data)
-            .map((key) => normalizeHistoryItem(data[key], key))
-            .filter((item) => {
-              if (!item || !item.timestamp) return false;
-              const t = new Date(item.timestamp).getTime();
-              const s = new Date(startDate).getTime();
-              const e = new Date(endDate).getTime();
-              return t >= s && t <= e;
-            });
-          setFirebaseLogs(list);
-        } else {
-          setFirebaseLogs([]);
-        }
-      },
-      (err) => {
-        setHistoryLoading(false);
-        console.warn('Could not read /devices/ANVESHAK-ESP32-01/history:', err.message);
-        setFirebaseLogs([]);
-      }
-    );
-
-    return () => {
-      if (typeof unsubscribe === 'function') unsubscribe();
-      off(historyRef);
-    };
-  }, [startDate, endDate, authReady, firebaseUser]);
-
-  // Production hardware logs only - strictly no simulated fallbacks
-  const logs = useMemo(() => {
-    if (firebaseLogs && firebaseLogs.length > 0) {
-      return firebaseLogs;
-    }
-    return [];
-  }, [firebaseLogs]);
-
-  // Compute aggregate statistics safely
-  const stats = useMemo(() => {
-    if (!logs.length) return { maxGas: 0, avgGas: 0, peakG: 0, maxTemp: 0, alertCount: 0 };
-    let maxGas = 0;
-    let sumGas = 0;
-    let validGasCount = 0;
-    let peakG = 0;
-    let maxTemp = -99;
-    let hasValidTemp = false;
-    let alertCount = 0;
-
-    logs.forEach((log) => {
-      const g = log.mq2?.rawAdc;
-      if (typeof g === 'number' && !isNaN(g)) {
-        if (g > maxGas) maxGas = g;
-        sumGas += g;
-        validGasCount += 1;
-      }
-
-      const gf = log.mpu6050?.gForce;
-      if (typeof gf === 'number' && !isNaN(gf) && gf > peakG) {
-        peakG = gf;
-      }
-
-      const tc = log.mpu6050?.tempC;
-      if (typeof tc === 'number' && !isNaN(tc)) {
-        hasValidTemp = true;
-        if (tc > maxTemp) maxTemp = tc;
-      }
-
-      if (log.alert) alertCount += 1;
-    });
-
-    return {
-      maxGas,
-      avgGas: validGasCount > 0 ? Math.round(sumGas / validGasCount) : 0,
-      peakG: peakG.toFixed(2),
-      maxTemp: hasValidTemp ? maxTemp.toFixed(1) : '--',
-      alertCount,
-    };
-  }, [logs]);
+  function changeSource(next) {
+    setChoice(next);
+    setSelectedDevice('');
+    setTestData(false);
+    setSearchQuery('');
+    handlePresetSelect('24h');
+  }
 
   // Chart data
   const chartData = useMemo(() => {
@@ -252,7 +101,8 @@ export const HistoricalData = () => {
   }, [logs, searchQuery]);
 
   const totalPages = Math.ceil(filteredRows.length / rowsPerPage) || 1;
-  const pagedRows = filteredRows.slice((page - 1) * rowsPerPage, page * rowsPerPage);
+  const currentPage = Math.min(page, totalPages);
+  const pagedRows = filteredRows.slice((currentPage - 1) * rowsPerPage, currentPage * rowsPerPage);
 
   // CSV Export
   const exportToCSV = () => {
@@ -260,7 +110,7 @@ export const HistoricalData = () => {
     const url = createHistoryCsvUrl(logs);
     try {
       link.href = url;
-      link.download = `ANVESHAK_Telemetry_${startDate}_to_${endDate}.csv`;
+      link.download = `ANVESHAK_${simulated ? 'SIMULATED' : source}_${device}_${startDate}_to_${endDate}.csv`.replace(/[^a-zA-Z0-9._-]/g, '_');
       document.body.appendChild(link);
       link.click();
     } finally {
@@ -278,34 +128,84 @@ export const HistoricalData = () => {
         <div>
           <h1 className="text-xl lg:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-3">
             <span>History</span>
-            <Badge variant="cyan" size="sm">
-              DATA ARCHIVE
+            <Badge variant={simulated ? 'simulated' : 'cyan'} size="sm">
+              {simulated ? 'SIMULATED' : 'DATA ARCHIVE'}
             </Badge>
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Historical telemetry readings, date filters, and sensor trend analysis.
+            Export includes all {logs.length} records in the selected range. Search filters the table only.
           </p>
         </div>
 
         <button
           onClick={exportToCSV}
-          className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-bold transition-colors shadow-sm"
+          disabled={!logs.length}
+          className="disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-bold transition-colors shadow-sm"
         >
           <FileSpreadsheet className="w-4 h-4" />
-          <span>Export CSV Dataset</span>
+          <span>{simulated ? 'Export simulated CSV' : 'Export CSV Dataset'}</span>
         </button>
       </div>
+
+      <section aria-label="History source" className="space-y-3 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          <div role="group" aria-label="Data source" className="inline-flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
+            {[['local', 'Local server'], ['firebase', 'Firebase'], ['demo', 'Try sample']].map(([id, label]) => (
+              <button key={id} aria-pressed={source === id} onClick={() => changeSource(id)}
+                className={`rounded-lg px-3 py-2 font-bold ${source === id ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-white'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {source !== 'demo' && (
+            <label className="flex items-center gap-2 font-semibold">
+              <input type="checkbox" checked={testData} onChange={e => {
+                setTestData(e.target.checked);
+                setSelectedDevice('');
+                setPage(1);
+              }} />
+              Test packets only
+            </label>
+          )}
+          {devices.length > 0 && (
+            <label className="flex items-center gap-2 font-semibold">Device
+              <select aria-label="Device" value={device} onChange={e => { setSelectedDevice(e.target.value); setPage(1); }}
+                className="max-w-44 rounded-lg border border-slate-300 bg-white p-2 font-mono">
+                {devices.map(id => <option key={id} value={id}>{id}</option>)}
+                {selectedDevice && !devices.includes(selectedDevice) && <option value={selectedDevice}>{selectedDevice} (absent)</option>}
+              </select>
+            </label>
+          )}
+          {source !== 'demo' && <button className="font-bold text-cyan-800 underline" onClick={() => {
+            setRefresh(r => r + 1);
+            if (preset !== 'custom') handlePresetSelect(preset);
+          }}>Refresh</button>}
+        </div>
+        {source === 'demo' ? (
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-indigo-950 leading-relaxed">
+            <strong>Simulated gateway packets.</strong> Look for the missing motion reading in row 6 and the combined SOS and fall in row 10.
+            {' '}These 16 samples stay in this view.{' '}
+            <a className="underline font-bold" href="https://github.com/Nishchhal007/ANVESHAK/issues/new?template=demo-feedback.md" target="_blank" rel="noreferrer">Give feedback</a>
+          </div>
+        ) : (
+          <p className="text-slate-600">
+            {source === 'local' ? 'Snapshot of the latest 100 packets across all devices. Refresh to update.' : 'Cloud history for ANVESHAK-ESP32-01.'}
+            {' '}{simulated ? 'Showing simulated packets only.' : 'Marked test packets are excluded.'}
+          </p>
+        )}
+        {!logs.length && <p role="status" className="font-semibold text-slate-700">{empty}</p>}
+      </section>
 
       {/* Date Filtering Bar */}
       <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs">
             <Calendar className="w-4 h-4 text-cyan-600" />
-            <span className="font-bold text-slate-800">Date Range Filtering:</span>
+            <span className="font-bold text-slate-800">Date range · local time</span>
           </div>
 
           {/* Quick presets */}
-          <div className="flex items-center gap-1.5 font-mono text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs">
             {[
               { id: '1h', label: 'Last 1 Hour' },
               { id: '6h', label: 'Last 6 Hours' },
@@ -330,28 +230,30 @@ export const HistoricalData = () => {
 
         {/* Custom Date Pickers */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200 font-mono text-xs">
-          <div className="flex items-center gap-2">
-            <span className="text-slate-500 w-16">Start Date:</span>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="text-slate-500 shrink-0">Start</span>
             <input
               type="datetime-local"
-              value={startDate}
+              aria-label="Start date" value={startDate}
               onChange={(e) => {
-                setStartDate(e.target.value);
+                setDates({ start: e.target.value, end: endDate });
                 setPreset('custom');
+                setPage(1);
               }}
-              className="w-full px-3 py-1.5 rounded-lg bg-slate-50 text-slate-800 border border-slate-300 focus:outline-none focus:border-cyan-500 focus:bg-white"
+              className="min-w-0 w-full px-3 py-1.5 rounded-lg bg-slate-50 text-slate-800 border border-slate-300 focus:outline-none focus:border-cyan-500 focus:bg-white"
             />
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-slate-500 w-16">End Date:</span>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="text-slate-500 shrink-0">End</span>
             <input
               type="datetime-local"
-              value={endDate}
+              aria-label="End date" value={endDate}
               onChange={(e) => {
-                setEndDate(e.target.value);
+                setDates({ start: startDate, end: e.target.value });
                 setPreset('custom');
+                setPage(1);
               }}
-              className="w-full px-3 py-1.5 rounded-lg bg-slate-50 text-slate-800 border border-slate-300 focus:outline-none focus:border-cyan-500 focus:bg-white"
+              className="min-w-0 w-full px-3 py-1.5 rounded-lg bg-slate-50 text-slate-800 border border-slate-300 focus:outline-none focus:border-cyan-500 focus:bg-white"
             />
           </div>
         </div>
@@ -362,27 +264,27 @@ export const HistoricalData = () => {
         <div className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-sm">
           <span className="text-[10px] text-slate-500 block uppercase font-medium">Peak Gas (ADC)</span>
           <span className="text-xl font-bold text-amber-600">{formatADC(stats.maxGas)}</span>
-          <span className="text-[10px] text-slate-500 block mt-0.5">Threshold: 2400</span>
+          <span className="text-[10px] text-slate-500 block mt-0.5">MQ-2 raw</span>
         </div>
         <div className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-sm">
           <span className="text-[10px] text-slate-500 block uppercase font-medium">Avg Gas (ADC)</span>
           <span className="text-xl font-bold text-slate-800">{formatADC(stats.avgGas)}</span>
-          <span className="text-[10px] text-slate-500 block mt-0.5">Baseline Clean</span>
+          <span className="text-[10px] text-slate-500 block mt-0.5">Valid samples</span>
         </div>
         <div className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-sm">
           <span className="text-[10px] text-slate-500 block uppercase font-medium">Peak G-Force</span>
           <span className="text-xl font-bold text-red-600">{stats.peakG} g</span>
-          <span className="text-[10px] text-slate-500 block mt-0.5">Impact Vector</span>
+          <span className="text-[10px] text-slate-500 block mt-0.5">Acceleration</span>
         </div>
         <div className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-sm">
           <span className="text-[10px] text-slate-500 block uppercase font-medium">Max Temp (°C)</span>
           <span className="text-xl font-bold text-cyan-700">{stats.maxTemp} °C</span>
-          <span className="text-[10px] text-slate-500 block mt-0.5">Thermal Baseline</span>
+          <span className="text-[10px] text-slate-500 block mt-0.5">Sensor chip</span>
         </div>
         <div className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-sm col-span-2 sm:col-span-1">
-          <span className="text-[10px] text-slate-500 block uppercase font-medium">Safety Alerts</span>
+          <span className="text-[10px] text-slate-500 block uppercase font-medium">Alert rows</span>
           <span className="text-xl font-bold text-purple-700">{stats.alertCount}</span>
-          <span className="text-[10px] text-slate-500 block mt-0.5">Recorded Events</span>
+          <span className="text-[10px] text-slate-500 block mt-0.5">Reported events</span>
         </div>
       </div>
 
@@ -391,11 +293,11 @@ export const HistoricalData = () => {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <BarChart2 className="w-4 h-4 text-cyan-600" />
-            <h2 className="text-sm font-bold text-slate-900">Historical Time-Series Trend</h2>
+            <h2 className="text-sm font-bold text-slate-900">Sensor trends</h2>
           </div>
 
           {/* Metric Selector Tabs */}
-          <div className="flex items-center gap-1.5 font-mono text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs">
             <button
               onClick={() => setActiveMetric('gas')}
               className={`px-3 py-1 rounded transition-colors ${
@@ -404,7 +306,7 @@ export const HistoricalData = () => {
                   : 'bg-slate-50 text-slate-600 border border-slate-200 hover:text-slate-900'
               }`}
             >
-              Gas & Smoke Sensor
+              MQ-2 gas
             </button>
             <button
               onClick={() => setActiveMetric('accel')}
@@ -414,7 +316,7 @@ export const HistoricalData = () => {
                   : 'bg-slate-50 text-slate-600 border border-slate-200 hover:text-slate-900'
               }`}
             >
-              Motion Sensor (G-Force)
+              Acceleration
             </button>
             <button
               onClick={() => setActiveMetric('gyro')}
@@ -424,7 +326,7 @@ export const HistoricalData = () => {
                   : 'bg-slate-50 text-slate-600 border border-slate-200 hover:text-slate-900'
               }`}
             >
-              Motion Sensor (Gyro)
+              Gyroscope
             </button>
             <button
               onClick={() => setActiveMetric('temp')}
@@ -453,9 +355,9 @@ export const HistoricalData = () => {
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" opacity={0.8} />
                   <XAxis dataKey="time" stroke="#64748B" fontSize={10} tickLine={false} />
-                  <YAxis domain={[400, 4095]} stroke="#64748B" fontSize={10} tickLine={false} />
+                  <YAxis domain={[0, 'auto']} stroke="#64748B" fontSize={10} tickLine={false} />
                   <Tooltip contentStyle={{ backgroundColor: '#FFFFFF', borderColor: '#CBD5E1', borderRadius: '8px', color: '#0F172A', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }} />
-                  <Area type="monotone" dataKey="gasAdc" stroke="#06B6D4" strokeWidth={2} fill="url(#histGas)" name="MQ-2 ADC" />
+                  <Area isAnimationActive={false} type="linear" dataKey="gasAdc" stroke="#06B6D4" strokeWidth={2} fill="url(#histGas)" name="MQ-2 ADC" />
                   <Brush dataKey="time" height={24} stroke="#06B6D4" fill="#F8FAFC" />
                 </AreaChart>
               ) : activeMetric === 'accel' ? (
@@ -465,10 +367,10 @@ export const HistoricalData = () => {
                   <YAxis domain={[-3, 4]} stroke="#64748B" fontSize={10} tickLine={false} />
                   <Tooltip contentStyle={{ backgroundColor: '#FFFFFF', borderColor: '#CBD5E1', borderRadius: '8px', color: '#0F172A', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }} />
                   <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'monospace' }} />
-                  <Line type="monotone" dataKey="accelX" stroke="#EF4444" strokeWidth={1.5} dot={false} name="Accel X (g)" />
-                  <Line type="monotone" dataKey="accelY" stroke="#10B981" strokeWidth={1.5} dot={false} name="Accel Y (g)" />
-                  <Line type="monotone" dataKey="accelZ" stroke="#0284C7" strokeWidth={1.5} dot={false} name="Accel Z (g)" />
-                  <Line type="monotone" dataKey="gForce" stroke="#D97706" strokeWidth={2} dot={false} name="Resultant G-Force" />
+                  <Line isAnimationActive={false} type="linear" dataKey="accelX" stroke="#EF4444" strokeWidth={1.5} dot={false} name="Accel X (g)" />
+                  <Line isAnimationActive={false} type="linear" dataKey="accelY" stroke="#10B981" strokeWidth={1.5} dot={false} name="Accel Y (g)" />
+                  <Line isAnimationActive={false} type="linear" dataKey="accelZ" stroke="#0284C7" strokeWidth={1.5} dot={false} name="Accel Z (g)" />
+                  <Line isAnimationActive={false} type="linear" dataKey="gForce" stroke="#D97706" strokeWidth={2} dot={false} name="Resultant G-Force" />
                   <Brush dataKey="time" height={24} stroke="#06B6D4" fill="#F8FAFC" />
                 </LineChart>
               ) : activeMetric === 'gyro' ? (
@@ -478,9 +380,9 @@ export const HistoricalData = () => {
                   <YAxis domain={[-150, 150]} stroke="#64748B" fontSize={10} tickLine={false} />
                   <Tooltip contentStyle={{ backgroundColor: '#FFFFFF', borderColor: '#CBD5E1', borderRadius: '8px', color: '#0F172A', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }} />
                   <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'monospace' }} />
-                  <Line type="monotone" dataKey="gyroX" stroke="#D97706" strokeWidth={1.5} dot={false} name="Gyro X (°/s)" />
-                  <Line type="monotone" dataKey="gyroY" stroke="#9333EA" strokeWidth={1.5} dot={false} name="Gyro Y (°/s)" />
-                  <Line type="monotone" dataKey="gyroZ" stroke="#06B6D4" strokeWidth={1.5} dot={false} name="Gyro Z (°/s)" />
+                  <Line isAnimationActive={false} type="linear" dataKey="gyroX" stroke="#D97706" strokeWidth={1.5} dot={false} name="Gyro X (°/s)" />
+                  <Line isAnimationActive={false} type="linear" dataKey="gyroY" stroke="#9333EA" strokeWidth={1.5} dot={false} name="Gyro Y (°/s)" />
+                  <Line isAnimationActive={false} type="linear" dataKey="gyroZ" stroke="#06B6D4" strokeWidth={1.5} dot={false} name="Gyro Z (°/s)" />
                   <Brush dataKey="time" height={24} stroke="#06B6D4" fill="#F8FAFC" />
                 </LineChart>
               ) : (
@@ -495,15 +397,14 @@ export const HistoricalData = () => {
                   <XAxis dataKey="time" stroke="#64748B" fontSize={10} tickLine={false} />
                   <YAxis domain={[20, 50]} stroke="#64748B" fontSize={10} tickLine={false} />
                   <Tooltip contentStyle={{ backgroundColor: '#FFFFFF', borderColor: '#CBD5E1', borderRadius: '8px', color: '#0F172A', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }} />
-                  <Area type="monotone" dataKey="temp" stroke="#10B981" strokeWidth={2} fill="url(#histTemp)" name="Temperature (°C)" />
+                  <Area isAnimationActive={false} type="linear" dataKey="temp" stroke="#10B981" strokeWidth={2} fill="url(#histTemp)" name="Temperature (°C)" />
                   <Brush dataKey="time" height={24} stroke="#06B6D4" fill="#F8FAFC" />
                 </AreaChart>
               )}
             </ResponsiveContainer>
           ) : (
             <div className="h-full flex flex-col items-center justify-center text-xs text-slate-500 font-mono space-y-1 bg-slate-50 rounded-xl border border-slate-200">
-              <span className="font-bold text-slate-800">Waiting for hardware data — no readings received yet.</span>
-              <span className="text-[11px] text-slate-500">Historical telemetry records from /devices/ANVESHAK-ESP32-01/history will display here once logged.</span>
+              <span>No plot data</span>
             </div>
           )}
         </div>
@@ -513,7 +414,7 @@ export const HistoricalData = () => {
       <div className="rounded-xl border border-slate-200 bg-white shadow-sm p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-bold text-slate-900">Telemetry Data Points Log</h2>
+            <h2 className="text-sm font-bold text-slate-900">Telemetry records</h2>
             <span className="text-xs font-mono text-slate-500">({filteredRows.length} entries)</span>
           </div>
 
@@ -522,7 +423,7 @@ export const HistoricalData = () => {
             <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
             <input
               type="text"
-              placeholder="Search timestamp / alert..."
+              aria-label="Search timestamp or alert" placeholder="Search timestamp / alert..."
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
@@ -555,7 +456,7 @@ export const HistoricalData = () => {
                     <td className="py-2.5 px-2 font-bold text-cyan-700">{row.mq2?.rawAdc !== null && row.mq2?.rawAdc !== undefined ? row.mq2.rawAdc : '--'}</td>
                     <td className="py-2.5 px-2 text-slate-600">{row.mq2?.ppm !== null && row.mq2?.ppm !== undefined ? row.mq2.ppm : '--'}</td>
                     <td className="py-2.5 px-2 text-slate-500">
-                      {row.mpu6050?.accel?.x !== null && row.mpu6050?.accel?.x !== undefined ? `${row.mpu6050.accel.x}, ${row.mpu6050.accel.y}, ${row.mpu6050.accel.z}` : '--'}
+                      {['x', 'y', 'z'].map(axis => row.mpu6050.accel[axis] ?? '--').join(', ')}
                     </td>
                     <td className="py-2.5 px-2 text-slate-800 font-bold">{row.mpu6050?.gForce !== null && row.mpu6050?.gForce !== undefined ? `${row.mpu6050.gForce} g` : '--'}</td>
                     <td className="py-2.5 px-2 text-slate-700">{row.mpu6050?.tempC !== null && row.mpu6050?.tempC !== undefined ? `${row.mpu6050.tempC}°C` : '--'}</td>
@@ -565,7 +466,7 @@ export const HistoricalData = () => {
                           {row.alert.type}
                         </span>
                       ) : (
-                        <span className="text-[10px] text-emerald-700 font-semibold">NORMAL</span>
+                        <span className="text-[10px] text-slate-600 font-semibold">{row.status === 'NORMAL' ? 'NORMAL' : 'NO ALERT REPORTED'}</span>
                       )}
                     </td>
                   </tr>
@@ -573,7 +474,7 @@ export const HistoricalData = () => {
               ) : (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-slate-500 font-mono text-xs">
-                    {historyLoading ? 'Connecting to historical log database...' : 'Waiting for hardware data — no readings received yet.'}
+                    {logs.length ? 'No rows match the search.' : empty}
                   </td>
                 </tr>
               )}
@@ -584,19 +485,19 @@ export const HistoricalData = () => {
         {/* Pagination Controls */}
         <div className="flex items-center justify-between pt-3 border-t border-slate-200 text-xs font-mono">
           <span className="text-slate-500">
-            Page {page} of {totalPages}
+            Page {currentPage} of {totalPages}
           </span>
           <div className="flex items-center gap-1.5">
             <button
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={page === 1}
+              aria-label="Previous page" onClick={() => setPage(currentPage - 1)}
+              disabled={currentPage === 1}
               className="p-1 rounded bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 shadow-sm disabled:opacity-40"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
             <button
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              disabled={page === totalPages}
+              aria-label="Next page" onClick={() => setPage(currentPage + 1)}
+              disabled={currentPage === totalPages}
               className="p-1 rounded bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 shadow-sm disabled:opacity-40"
             >
               <ChevronRight className="w-4 h-4" />

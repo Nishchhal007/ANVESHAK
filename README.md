@@ -7,9 +7,11 @@
 
 **ANVESHAK** is an open-source student prototype for studying helmet telemetry. It combines an ESP32, gas and motion sensors, a LoRa gateway and a dashboard that explains how software scores simulated or reported events.
 
-**[Open the interactive telemetry demo](https://anveshak-lab.kazuya-kun-0873.chatgpt.site)** · [Give feedback](https://github.com/chandoliajatin08/ANVESHAK/issues/new?template=demo-feedback.md) · [Release readiness](#release-readiness)
+[Watch the 28-second walkthrough](docs/Anveshak-demo.mp4) · [Try the History sample](#try-history-without-a-helmet) · [Report a result](https://github.com/Nishchhal007/ANVESHAK/issues/new?template=demo-feedback.md) · [Contribute](CONTRIBUTING.md)
 
-Try **Sensor switch** at 39 and 40 seconds. The first MQ-4 sample starts a new history. Next, try **Blank ppm** at 40 seconds. The raw reading remains visible. The demo replays synthetic data without connecting to a device. **Give feedback** opens a public GitHub issue draft with your scenario and time. Review it before posting.
+[![ANVESHAK helmet, breadboard and OLED display on the bench. Open the video walkthrough.](docs/bench-preview.webp)](docs/Anveshak-demo.mp4)
+
+The video opens with photographs of the prototype. The dashboard and CSV use simulated packets. [Read the walkthrough](docs/history-demo.md) for the same steps and expected results.
 
 Built by **Team Project X** (Vivekananda Global University) for the problem statement *"AI-Powered Underground Mine Safety, Monitoring and Rescue System"* (theme: Smart Automation).
 
@@ -34,6 +36,19 @@ node --test backend/*.test.js src/utils/*.test.js
 | Gateway sample | Sequence 42, RSSI −71, SNR 8.2 |
 
 The first command prints examples. The second fails on regressions. For a first contribution, see [how to reproduce a packet problem](CONTRIBUTING.md).
+
+## Try History without a helmet
+
+Use Node.js 22.12+ or 24 and npm from the repository root. Install the locked dashboard dependencies once.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open the URL printed by Vite. Choose **History → Try sample**. You can use this view without a backend or Firebase account. Look for a gap in **Acceleration** at row 6. Search for `SOS`, then choose **Export simulated CSV**. The file contains 16 records plus a header, including both the SOS and fall in row 10. The sample never enters the live alert feed.
+
+For a separate scoring experiment, open the [telemetry lab](https://anveshak-lab.kazuya-kun-0873.chatgpt.site) and compare **Sensor switch** at 39 and 40 seconds. Send [feedback to the main repository](https://github.com/Nishchhal007/ANVESHAK/issues/new?template=demo-feedback.md).
 
 ## Problem
 
@@ -163,7 +178,7 @@ Upload to the second ESP32 and connect it to the laptop by USB. It prints `[GATE
 
 ```bash
 cd backend
-npm install
+npm ci
 cp .env.example .env      # Windows: copy .env.example .env
 # set SERIAL_PORT=COM14 (Windows) or /dev/ttyUSB0 (Linux), or leave empty to auto-detect
 npm start
@@ -176,13 +191,17 @@ The backend runs on `http://localhost:5000` (`/api/stream`, `/api/latest`, `/api
 ### 4. Dashboard
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
 Open `http://localhost:5173`.
 
-In **History**, select a date range and choose **Export CSV Dataset**. The download includes all loaded records in that range, across pages. The table search only filters the on-screen list. The UTF-8 file keeps the original 12 columns and preserves alert text such as `Zone #3, check "A"`. Use a CSV reader that supports quoted fields because one alert can span multiple lines.
+In **History**, choose a source and device. **Local server** reads a snapshot of the last 100 packets held in memory across devices. Click **Refresh** to read it again. Restarting the server clears that buffer. **Firebase** follows the configured `ANVESHAK-ESP32-01` history after sign-in. Switching sources resets the date range to 24 hours.
+
+The default view excludes marked test packets. **Test packets only** selects them separately. Older local records without device IDs use the default device label. A missing or invalid timestamp excludes a row from date filtering. Times in the controls are local and include the entire end minute.
+
+Choose **Export CSV Dataset** to download all selected records across pages. Search filters the on-screen list only. Simulated downloads have `SIMULATED` in the filename. Keep the filename with the data because the CSV itself omits source and device metadata. The UTF-8 file keeps the original 12 columns and preserves alert text such as `Zone #3, check "A"`. Use a CSV reader that supports quoted fields because one alert can span multiple lines.
 
 ---
 
@@ -213,6 +232,8 @@ node --test src/utils/deviceDiagnostics.test.js
 ```
 
 ## Release readiness
+
+See the [candidate notes and bench record](docs/release-checks.md) for repeatable commands and a place to record results.
 
 The software tests use simulated input. The project is still a bench prototype. For a stable release, record the following checks against the same candidate commit.
 

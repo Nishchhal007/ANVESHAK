@@ -10,7 +10,7 @@
  * ============================================================================
  */
 
-import { reading, sensorReadings } from '../shared/readings.js';
+import { accelerationMagnitude, reading, sensorReadings } from '../shared/readings.js';
 import { legacyParser } from './legacy-frame.js';
 import express from 'express';
 import cors from 'cors';
@@ -70,11 +70,10 @@ try {
 app.use(cors());
 app.use(express.json());
 
-// Real-time In-Memory Telemetry State & SSE Client Registry (Real hardware packets only)
+// In-memory telemetry and SSE clients. Marked test packets retain their source.
 let latestTelemetryPacket = null;
 const recentHistory = [];
 const sseClients = new Set();
-let lastHardwarePacketTimestamp = 0;
 
 // Root Landing Endpoint
 app.get('/', (req, res) => {
@@ -276,27 +275,22 @@ function processTelemetry(payload, sourceOverride = 'hardware') {
   }
 
   // 1. Store in Memory Cache
-  if (!isSimulated) {
-    lastHardwarePacketTimestamp = Date.now();
-  }
   latestTelemetryPacket = sanitizedPacket;
   console.log(`[PACKET via ${source.toUpperCase()}] ${deviceId} | status ${sanitizedPacket.status ?? '-'} | MQ-2 ${rawAdc} | MQ-4 ${mq4Raw ?? '-'} | SOS ${sanitizedPacket.sosActive ? 'YES' : 'no'} | fall ${sanitizedPacket.fallDetected ? 'YES' : 'no'} | risk ${sanitizedPacket.ai?.riskScore ?? '-'} | LoRa link ${sanitizedPacket.lora.status ? 'ON' : 'off'}`);
 
-  let gForce = null;
-  if (ax !== null && ay !== null && az !== null) {
-    gForce = Number(Math.sqrt(ax * ax + ay * ay + az * az).toFixed(2));
-  }
-
+  const gForce = accelerationMagnitude(ax, ay, az);
   const historyEntry = {
+    device: deviceId,
+    isSimulated,
     timestamp: sanitizedPacket.timestamp,
     gasAdc: rawAdc,
     ppm,
     tempC,
-    gForce: gForce || 0,
+    gForce,
     mq2: sanitizedPacket.mq2,
     mpu6050: {
       ...sanitizedPacket.mpu6050,
-      gForce: gForce || 0,
+      gForce,
     },
     sosActive: sanitizedPacket.sosActive,
     fallDetected: sanitizedPacket.fallDetected,
@@ -351,7 +345,7 @@ app.post('/api/ingest', async (req, res) => {
   }
 
   const payload = req.body;
-  if (!payload || typeof payload !== 'object') {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) || !Object.keys(payload).length) {
     return res.status(400).json({ error: 'Bad Request: Missing or invalid JSON body.' });
   }
 
@@ -489,7 +483,7 @@ async function initSerialMonitor() {
       }
     });
 
-    activeSerialPort.on('error', (err) => {
+    activeSerialPort.on('error', () => {
       activeSerialPort = null;
       setTimeout(initSerialMonitor, 3000);
     });
@@ -504,9 +498,10 @@ async function initSerialMonitor() {
   }
 }
 
-app.listen(PORT, () => {
-  console.log(`[ANVESHAK BACKEND] Running on http://localhost:${PORT}`);
+const server = app.listen(PORT, process.env.HOST || undefined, () => {
+  const port = server.address().port;
+  console.log(`[ANVESHAK BACKEND] Running on http://localhost:${port}`);
   console.log(`[FIREBASE] ${firebaseEnabled ? DATABASE_URL : 'disabled (local mode)'}`);
-  console.log(`[HTTP INGESTION] POST http://localhost:${PORT}/api/ingest`);
-  initSerialMonitor();
+  console.log(`[HTTP INGESTION] POST http://localhost:${port}/api/ingest`);
+  if (process.env.SERIAL_ENABLED !== 'false') initSerialMonitor();
 });

@@ -24,11 +24,11 @@ export const Header = ({ onToggleMobileMenu }) => {
   const { user, loginWithGoogle, logout, loading } = useAuth();
 
   return (
-    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-4 lg:px-6 py-2.5 shadow-sm">
-      <div className="flex items-center justify-between gap-4 max-w-7xl mx-auto w-full">
+    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-2 sm:px-4 lg:px-6 py-2.5 shadow-sm">
+      <div className="flex items-center justify-between gap-1 lg:gap-4 max-w-7xl mx-auto w-full">
         
         {/* Brand & Title */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1 sm:gap-3">
           <button
             onClick={onToggleMobileMenu}
             className="lg:hidden p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
@@ -38,8 +38,8 @@ export const Header = ({ onToggleMobileMenu }) => {
             <Menu className="w-5 h-5" />
           </button>
 
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-cyan-600 text-white font-bold shadow-sm">
+          <div className="flex items-center gap-1 sm:gap-2.5">
+            <div className="hidden min-[360px]:flex items-center justify-center w-8 h-8 rounded-lg bg-cyan-600 text-white font-bold shadow-sm">
               <Shield className="w-4 h-4" />
             </div>
             <div>
@@ -47,7 +47,7 @@ export const Header = ({ onToggleMobileMenu }) => {
                 <span className="font-extrabold text-base tracking-wider text-slate-900 font-sans">
                   ANVESHAK
                 </span>
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-700 border border-cyan-200 font-semibold">
+                <span className="hidden lg:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-700 border border-cyan-200 font-semibold">
                   Live Monitor
                 </span>
               </div>
@@ -56,7 +56,7 @@ export const Header = ({ onToggleMobileMenu }) => {
         </div>
 
         {/* Center: Main Monitoring Device Connection Status */}
-        <div className="hidden sm:flex items-center gap-2">
+        <div className="hidden md:flex items-center gap-2">
           <div
             className={`flex items-center gap-2 px-3 py-1 rounded-lg border text-xs font-semibold ${
               deviceStatus.level === 'critical'
@@ -76,7 +76,7 @@ export const Header = ({ onToggleMobileMenu }) => {
         </div>
 
         {/* Right: Controls & User Profile */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-1 sm:gap-2.5">
           {/* Pause / Resume Live Stream */}
           <button
             onClick={() => setStreamPaused((p) => !p)}
@@ -120,7 +120,7 @@ export const Header = ({ onToggleMobileMenu }) => {
                     {user.displayName?.[0] || 'U'}
                   </div>
                 )}
-                <div className="hidden md:block text-left text-xs font-mono">
+                <div className="hidden xl:block text-left text-xs font-mono">
                   <div className="font-semibold text-slate-800 truncate max-w-[120px]">
                     {user.displayName}
                   </div>
@@ -141,8 +141,8 @@ export const Header = ({ onToggleMobileMenu }) => {
               <button
                 onClick={loginWithGoogle}
                 disabled={loading}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 border border-slate-300 text-xs font-medium shadow-sm transition-colors"
-                title="Sign in with Google"
+                className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 border border-slate-300 text-xs font-medium shadow-sm transition-colors"
+                aria-label="Sign in with Google" title="Sign in with Google"
               >
                 <svg className="w-3.5 h-3.5" viewBox="0 0 24 24">
                   <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
@@ -150,7 +150,7 @@ export const Header = ({ onToggleMobileMenu }) => {
                   <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
                   <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
                 </svg>
-                <span className="hidden sm:inline">{loading ? 'Signing in...' : 'Sign in with Google'}</span>
+                <span className="hidden lg:inline">{loading ? 'Signing in...' : 'Sign in with Google'}</span>
               </button>
             )}
           </div>

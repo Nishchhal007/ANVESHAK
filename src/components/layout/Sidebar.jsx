@@ -49,7 +49,7 @@ export const Sidebar = ({ activePage, onSelectPage }) => {
       </div>
 
       <div className="pt-3 border-t border-slate-200 text-[11px] text-slate-400 font-mono text-center">
-        ANVESHAK v1.2
+        ANVESHAK · Prototype
       </div>
     </aside>
   );
